@@ -12,7 +12,7 @@ Attribute VB_Description = "This class is used to maintain Selenium driver/brows
 '@Exposed
 '@folder("SeleniumVBA.Source")
 ' ==========================================================================
-' SeleniumVBA v7.4
+' SeleniumVBA v7.5
 '
 ' A Selenium wrapper for browser automation developed for MS Office VBA
 '
@@ -753,7 +753,69 @@ Attribute DeleteFirefoxDriver.VB_Description = "Deletes the Firefox Driver from 
     deleteDriver driverPath
 End Sub
 
+'@Description("Returns the full path of the installed browser executable for a release channel, or an empty string if that channel isn't installed in its standard location. Pass the result as browserPath to WebDriver.Start* to automate that channel")
+Public Function GetBrowserPath(ByVal browser As svbaBrowser, Optional ByVal channel As svbaChannel = svbaStable) As String
+Attribute GetBrowserPath.VB_Description = "Returns the full path of the installed browser executable for a release channel, or an empty string if that channel isn't installed in its standard location. Pass the result as browserPath to WebDriver.Start* to automate that channel"
+    GetBrowserPath = findBrowserExe(browser, channel)
+End Function
+
 '---------------------- Private Helper Functions ----------------------
+
+Private Function getBrowserExePath(ByVal browser As svbaBrowser) As String
+    'automatic detection (Chrome/Edge): Stable is always preferred - when installed, it is what the driver
+    'launches by default. only if no Stable install exists are Beta, Dev and Canary tried, in that order.
+    'App Paths is deliberately NOT used: it is shared by all channels and holds whichever installer wrote
+    'it last, so it can point to a channel Selenium won't launch.
+    Dim ch As Variant
+    If browser = svbaBrowser.Firefox Then Exit Function    'Firefox detection uses its registry keys
+    For Each ch In Array(svbaStable, svbaBeta, svbaDev, svbaCanary)
+        getBrowserExePath = findBrowserExe(browser, ch)
+        If getBrowserExePath <> vbNullString Then Exit Function
+    Next ch
+End Function
+
+Private Function findBrowserExe(ByVal browser As svbaBrowser, ByVal channel As svbaChannel) As String
+    'searches the standard install locations of ONE release channel; returns vbNullString if not found
+    Dim fso As FileSystemObject: Set fso = New FileSystemObject
+    Dim relPath As String
+    Dim b As Variant
+    Dim p As String
+
+    Select Case browser
+    Case svbaBrowser.Chrome
+        Select Case channel
+        Case svbaStable: relPath = "\Google\Chrome\Application\chrome.exe"
+        Case svbaBeta:   relPath = "\Google\Chrome Beta\Application\chrome.exe"
+        Case svbaDev:    relPath = "\Google\Chrome Dev\Application\chrome.exe"
+        Case svbaCanary: relPath = "\Google\Chrome SxS\Application\chrome.exe"
+        End Select
+    Case svbaBrowser.Edge
+        Select Case channel
+        Case svbaStable: relPath = "\Microsoft\Edge\Application\msedge.exe"
+        Case svbaBeta:   relPath = "\Microsoft\Edge Beta\Application\msedge.exe"
+        Case svbaDev:    relPath = "\Microsoft\Edge Dev\Application\msedge.exe"
+        Case svbaCanary: relPath = "\Microsoft\Edge SxS\Application\msedge.exe"
+        End Select
+    Case svbaBrowser.Firefox
+        Select Case channel
+        Case svbaStable: relPath = "\Mozilla Firefox\firefox.exe"
+        Case svbaDev:    relPath = "\Firefox Developer Edition\firefox.exe"
+        Case svbaCanary: relPath = "\Firefox Nightly\firefox.exe"
+        'svbaBeta: Firefox Beta installs into the same "Mozilla Firefox" folder as the release by default,
+        'so it can't be told apart by location - returns vbNullString
+        End Select
+    End Select
+    If relPath = vbNullString Then Exit Function
+
+    'per-user install first, then machine-wide; variables are expanded Unicode-safe
+    For Each b In Array("%LocalAppData%", "%ProgramFiles%", "%ProgramFiles(x86)%", "%ProgramW6432%")
+        p = expandEnvironVariable(b & relPath)
+        'skips paths whose variable is undefined (left as "%Var%\..." by the expansion)
+        If p Like "?:\*" Then
+            If fso.FileExists(p) Then findBrowserExe = p: Exit Function
+        End If
+    Next b
+End Function
 
 Private Function getBrowserVersionFromPath(ByVal browser As svbaBrowser, ByVal exePath As String) As String
     'reads the version of a specific browser executable (e.g. a portable browser set in capabilities).
@@ -816,52 +878,6 @@ Private Function getBrowserVersionFromPath(ByVal browser As svbaBrowser, ByVal e
     End Select
 End Function
 
-Private Function getBrowserExePath(ByVal browser As svbaBrowser) As String
-    'returns the full path of the installed Chrome/Edge executable, or vbNullString if not found
-    'order: App Paths registration (per-user, then machine), then the standard install folders
-    Dim wsh As IWshRuntimeLibrary.WshShell: Set wsh = New IWshRuntimeLibrary.WshShell
-    Dim fso As FileSystemObject: Set fso = New FileSystemObject
-    Dim exeName As String
-    Dim relPath As String
-    Dim candidates As Variant
-    Dim c As Variant
-    Dim p As String
-
-    Select Case browser
-    Case svbaBrowser.Chrome
-        exeName = "chrome.exe"
-        relPath = "\Google\Chrome\Application\chrome.exe"
-    Case svbaBrowser.Edge
-        exeName = "msedge.exe"
-        relPath = "\Microsoft\Edge\Application\msedge.exe"
-    Case Else
-        Exit Function
-    End Select
-
-    'environment variables are left unexpanded here and expanded (Unicode-safe) in the loop below
-    candidates = Array( _
-        regReadSafe(wsh, "HKCU\Software\Microsoft\Windows\CurrentVersion\App Paths\" & exeName & "\"), _
-        regReadSafe(wsh, "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\" & exeName & "\"), _
-        "%ProgramW6432%" & relPath, _
-        "%ProgramFiles(x86)%" & relPath, _
-        "%ProgramFiles%" & relPath, _
-        "%LocalAppData%" & relPath)
-
-    For Each c In candidates
-        'expand variables (also covers App Paths values that contain them), then strip any quotes
-        p = Trim$(Replace$(expandEnvironVariable(CStr(c)), """", vbNullString))
-        'skips blanks and paths whose variable is undefined (left as "%Var%\..." by the expansion)
-        If p Like "?:\*" Then
-            If fso.FileExists(p) Then getBrowserExePath = p: Exit Function
-        End If
-    Next c
-End Function
-
-Private Function regReadSafe(ByVal wsh As IWshRuntimeLibrary.WshShell, ByVal key As String) As String
-    'returns vbNullString if the key/value doesn't exist
-    On Error Resume Next
-    regReadSafe = wsh.RegRead(key)
-End Function
 
 Private Function readDriverCache(ByVal fullDriverPath As String, ByRef browserMajor As String, _
                                  ByRef driverVersion As String, ByRef checkedOn As Date) As Boolean
@@ -1274,6 +1290,57 @@ Private Function getChannelString(ByVal val As svbaChannel) As String
     End Select
 End Function
 
+Private Sub rename(ByVal sourcePath As String, ByVal destPath As String)
+    'internal use only: renames a driver file to/from its .old backup in the SAME folder.
+    'both arguments are full absolute paths built by this class.
+    'Unicode-safe (W API) and works on a running exe, which Windows allows to be renamed.
+    'flags = 0: no REPLACE_EXISTING (fails rather than overwrites if destPath exists) and no
+    'COPY_ALLOWED (can never silently turn into copy+delete, which would fail on a running exe)
+    Dim lastErr As Long
+    If MoveFileExW(StrPtr(sourcePath), StrPtr(destPath), 0) = 0 Then
+        lastErr = Err.LastDllError
+        Err.Raise 1, "WebDriverManager", "Error: Could not rename '" & sourcePath & "' to '" & _
+            destPath & "' (Win32 error " & lastErr & ")"
+    End If
+End Sub
+
+Private Function runHiddenCapture(ByVal exePath As String, ByVal args As String) As String
+    'runs a console program with no visible window and returns what it wrote to stdout
+    '(stdout goes through a temp file - WshShell.Run can hide the window but can't capture output)
+    Dim wsh As IWshRuntimeLibrary.WshShell: Set wsh = New IWshRuntimeLibrary.WshShell
+    Dim fso As FileSystemObject: Set fso = New FileSystemObject
+    Dim tmpFolder As String
+    Dim outFile As String
+    Dim cmd As String
+    Dim errNum As Long, errSrc As String, errDesc As String
+
+    On Error GoTo failed
+    tmpFolder = createUniqueTempFolder()
+    outFile = tmpFolder & "\stdout.txt"
+
+    'cmd /c ""<exe>" <args> > "<file>"" - cmd strips the outer quotes, the inner ones survive.
+    'stdout only (2>nul), matching what Exec(...).StdOut.ReadAll returned before
+    cmd = """" & expandEnvironVariable("%ComSpec%") & """ /d /c """"" & exePath & """ " & args & _
+          " > """ & outFile & """ 2>nul"""
+    wsh.Run cmd, 0, True                'hidden, wait for exit
+
+    On Error Resume Next                'no/empty output => "" (ReadAll raises on an empty file)
+    With fso.OpenTextFile(outFile)
+        runHiddenCapture = .ReadAll
+        .Close
+    End With
+    On Error GoTo 0
+
+    deleteFolderSafe tmpFolder
+    Exit Function
+
+failed:
+    errNum = Err.Number: errSrc = Err.Source: errDesc = Err.Description
+    On Error GoTo -1
+    deleteFolderSafe tmpFolder
+    Err.Raise errNum, errSrc, errDesc
+End Function
+
 '---------------------- RegExp Json Parser Functions ----------------------
 
 Private Function findLatestChromeVersionFromBuild(ByVal jsonString As String, ByVal browserBuild As String) As String
@@ -1432,55 +1499,4 @@ End Function
 
 Private Function countVersionParts(ByVal versionString As String) As Long
     countVersionParts = UBound(VBA.Split(versionString, ".")) + 1
-End Function
-
-Private Sub rename(ByVal sourcePath As String, ByVal destPath As String)
-    'internal use only: renames a driver file to/from its .old backup in the SAME folder.
-    'both arguments are full absolute paths built by this class.
-    'Unicode-safe (W API) and works on a running exe, which Windows allows to be renamed.
-    'flags = 0: no REPLACE_EXISTING (fails rather than overwrites if destPath exists) and no
-    'COPY_ALLOWED (can never silently turn into copy+delete, which would fail on a running exe)
-    Dim lastErr As Long
-    If MoveFileExW(StrPtr(sourcePath), StrPtr(destPath), 0) = 0 Then
-        lastErr = Err.LastDllError
-        Err.Raise 1, "WebDriverManager", "Error: Could not rename '" & sourcePath & "' to '" & _
-            destPath & "' (Win32 error " & lastErr & ")"
-    End If
-End Sub
-
-Private Function runHiddenCapture(ByVal exePath As String, ByVal args As String) As String
-    'runs a console program with no visible window and returns what it wrote to stdout
-    '(stdout goes through a temp file - WshShell.Run can hide the window but can't capture output)
-    Dim wsh As New IWshRuntimeLibrary.WshShell
-    Dim fso As New FileSystemObject
-    Dim tmpFolder As String
-    Dim outFile As String
-    Dim cmd As String
-    Dim errNum As Long, errSrc As String, errDesc As String
-
-    On Error GoTo failed
-    tmpFolder = createUniqueTempFolder()
-    outFile = tmpFolder & "\stdout.txt"
-
-    'cmd /c ""<exe>" <args> > "<file>"" - cmd strips the outer quotes, the inner ones survive.
-    'stdout only (2>nul), matching what Exec(...).StdOut.ReadAll returned before
-    cmd = """" & expandEnvironVariable("%ComSpec%") & """ /d /c """"" & exePath & """ " & args & _
-          " > """ & outFile & """ 2>nul"""
-    wsh.Run cmd, 0, True                'hidden, wait for exit
-
-    On Error Resume Next                'no/empty output => "" (ReadAll raises on an empty file)
-    With fso.OpenTextFile(outFile)
-        runHiddenCapture = .ReadAll
-        .Close
-    End With
-    On Error GoTo 0
-
-    deleteFolderSafe tmpFolder
-    Exit Function
-
-failed:
-    errNum = Err.Number: errSrc = Err.Source: errDesc = Err.Description
-    On Error GoTo -1
-    deleteFolderSafe tmpFolder
-    Err.Raise errNum, errSrc, errDesc
 End Function

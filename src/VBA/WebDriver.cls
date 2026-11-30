@@ -12,7 +12,7 @@ Attribute VB_Description = "This class provides the main mechanism to control/au
 '@Exposed
 '@folder("SeleniumVBA.Source")
 ' ==========================================================================
-' SeleniumVBA v7.4
+' SeleniumVBA v7.5
 '
 ' A Selenium wrapper for browser automation developed for MS Office VBA
 '
@@ -105,6 +105,9 @@ Private modifierKeyStateDown As Boolean
 
 'store original style of Highlighted elements to be able to UnHighlight them at a future time
 Private SetHighlight_ElemsOrigStyle As Dictionary
+
+'supports user-supplied browser such as in portable or dev version
+Private browserExePath As String
 
 'see HighLight method
 Public Enum VBAcolors
@@ -235,7 +238,7 @@ Public Enum svbaWindowType
 End Enum
 
 Private Sub Class_Initialize()
-    Dim oShell As New Shell32.Shell
+    Dim oShell As Shell32.Shell: Set oShell = New Shell32.Shell
     Dim iniFilePath As String
     initCommands
 
@@ -350,28 +353,29 @@ Friend Property Get CommandWindowStyle() As VbAppWinStyle
 End Property
 
 '@Description("Start an Edge driver")
-Public Sub StartEdge(Optional ByVal driverPath As String = "msedgedriver.exe", Optional ByVal localHostPort As Long, Optional ByVal enableLogging As Boolean = False, Optional ByVal logFilePath As String = ".\edge.log")
+Public Sub StartEdge(Optional ByVal driverPath As String = "msedgedriver.exe", Optional ByVal localHostPort As Long, Optional ByVal enableLogging As Boolean = False, Optional ByVal logFilePath As String = ".\edge.log", Optional ByVal browserPath As String)
 Attribute StartEdge.VB_Description = "Start an Edge driver"
     If localHostPort = 0 Then localHostPort = driverDefaultPortEdge
-    start svbaBrowser.Edge, driverPath, localHostPort, enableLogging, logFilePath
+    start svbaBrowser.Edge, driverPath, localHostPort, enableLogging, logFilePath, browserPath
 End Sub
 
 '@Description("Start a Chrome driver")
-Public Sub StartChrome(Optional ByVal driverPath As String = "chromedriver.exe", Optional ByVal localHostPort As Long, Optional ByVal enableLogging As Boolean = False, Optional ByVal logFilePath As String = ".\chrome.log")
+Public Sub StartChrome(Optional ByVal driverPath As String = "chromedriver.exe", Optional ByVal localHostPort As Long, Optional ByVal enableLogging As Boolean = False, Optional ByVal logFilePath As String = ".\chrome.log", Optional ByVal browserPath As String)
 Attribute StartChrome.VB_Description = "Start a Chrome driver"
     If localHostPort = 0 Then localHostPort = driverDefaultPortChrome
-    start svbaBrowser.Chrome, driverPath, localHostPort, enableLogging, logFilePath
+    start svbaBrowser.Chrome, driverPath, localHostPort, enableLogging, logFilePath, browserPath
 End Sub
 
 '@Description("Start a Firefox driver")
-Public Sub StartFirefox(Optional ByVal driverPath As String = "geckodriver.exe", Optional ByVal localHostPort As Long, Optional ByVal enableLogging As Boolean = False, Optional ByVal logFilePath As String = ".\firefox.log")
+Public Sub StartFirefox(Optional ByVal driverPath As String = "geckodriver.exe", Optional ByVal localHostPort As Long, Optional ByVal enableLogging As Boolean = False, Optional ByVal logFilePath As String = ".\firefox.log", Optional ByVal browserPath As String)
 Attribute StartFirefox.VB_Description = "Start a Firefox driver"
     If localHostPort = 0 Then localHostPort = driverDefaultPortFirefox
-    start svbaBrowser.Firefox, driverPath, localHostPort, enableLogging, logFilePath
+    start svbaBrowser.Firefox, driverPath, localHostPort, enableLogging, logFilePath, browserPath
 End Sub
 
-Private Sub start(ByVal browser As svbaBrowser, ByVal driverPath As String, ByVal localHostPort As Long, ByVal enableLogging As Boolean, ByVal logFilePath As String)
-    Dim fso As New FileSystemObject, serviceArgs As String, commandStr As String
+Private Sub start(ByVal browser As svbaBrowser, ByVal driverPath As String, ByVal localHostPort As Long, ByVal enableLogging As Boolean, ByVal logFilePath As String, Optional ByVal browserPath As String)
+    Dim fso As FileSystemObject: Set fso = New FileSystemObject
+    Dim serviceArgs As String, commandStr As String
     
     browser_ = browser
     
@@ -382,11 +386,21 @@ Private Sub start(ByVal browser As svbaBrowser, ByVal driverPath As String, ByVa
     End If
     
     driverPath = WebShared.getFullLocalPath(driverPath, defaultDriverFolder_, True)
+    
+    browserExePath = vbNullString               'we don't carry a binary over from a previous Start
+    If browserPath <> "" Then
+        browserPath = ResolvePath(browserPath)
+        If Not fso.FileExists(browserPath) Then
+            Err.Raise 1, "WebDriver", "Could not find the browser at:" & vbNewLine & vbNewLine & browserPath
+        End If
+        browserExePath = browserPath            'cache the path for use in OpenBrowser
+    End If
 
     If checkDriverBrowserVersionAlignment Then
-        Dim mngr As New WebDriverManager
-        'it's important to run these in silent mode so that if there is a problem, we don't get in the way of automation activity
-        mngr.AlignDriverWithBrowser browser_, driverPath, minDriverBrowserCompatibilityLevel, True
+        Dim mngr As WebDriverManager: Set mngr = New WebDriverManager
+        'it is important to run these in silent mode so that if there is a problem, we don't get in the way of automation activity
+        mngr.AlignDriverWithBrowser browser_, driverPath, minDriverBrowserCompatibilityLevel, True, browserPath:=browserPath
+        Set mngr = Nothing
     End If
     
     If Not fso.FileExists(driverPath) Then
@@ -460,21 +474,36 @@ Attribute OpenBrowser.VB_Description = "Opens browser instance with specified ca
     
     If invisible Then caps.RunInvisible
     If incognito Then caps.RunIncognito
+    If browserExePath <> "" Then
+        'it is possible that user set binary path in both Start and caps - start wins
+        'in this case because we may have already ran auto-check-and-align on that exe path
+        caps.SetBrowserBinary browserExePath
+    End If
     
     DoEvents 'this is needed to prevent intermittent error if command window is not hidden or minimized
     
     Set resp = execute(tCMD.CMD_NEW_SESSION, params("capabilities", caps.Dictionary), False, 20000)("value")
 
     If resp.Exists("error") Then
+        Dim errNum As Long, errMsg As String
+        errNum = resp("errorNumber")
         Select Case resp("error")
         Case "The operation timed out"
-            Err.Raise resp("errorNumber"), , "Timeout in setting browser capabilities." & vbNewLine & vbNewLine _
+            errMsg = "Timeout in setting browser capabilities." & vbNewLine & vbNewLine _
                 & "If you're trying to attach WebDriver to an existing instance of your Chrome/Edge browser," _
                 & "restart your browser process(es) by adding command line argument " _
-                & """--remote-debugging-port=9222"" (or different port number)", Err.HelpFile, Err.HelpContext
+                & """--remote-debugging-port=9222"" (or different port number)"
         Case Else
-            Err.Raise resp("errorNumber"), , resp("message")
+            errMsg = resp("message")
         End Select
+
+        'no session was created, so stop the driver before raising: in VBA, pressing End on the error
+        'dialog resets the project WITHOUT running Class_Terminate, which would leave the driver running
+        On Error Resume Next
+        Shutdown
+        On Error GoTo 0
+
+        Err.Raise errNum, "WebDriver", errMsg
     End If
     
     sessionId_ = resp("sessionId")
@@ -504,22 +533,22 @@ Attribute GetWebSocketUrl.VB_Description = "Access point for BiDi (WebDriver Bi-
 End Property
 
 '@Description("Navigates browser to a specified webpage and returns true if no timeout or other error")
-Public Function NavigateTo(ByVal Url As String, Optional ByVal timeOutms As Long = -1, Optional ByVal raiseError As Boolean = True) As Boolean
+Public Function NavigateTo(ByVal Url As String, Optional ByVal timeoutMs As Long = -1, Optional ByVal raiseError As Boolean = True) As Boolean
 Attribute NavigateTo.VB_Description = "Navigates browser to a specified webpage and returns true if no timeout or other error"
-    Dim data As New Dictionary
+    Dim data As Dictionary: Set data = New Dictionary
     Dim resp As Dictionary
     Dim savTimeOutms As Long
     
     data.Add "url", Url
     
-    If timeOutms <> -1 Then
+    If timeoutMs <> -1 Then
         savTimeOutms = curPageLoadTimeout
-        If savTimeOutms <> timeOutms Then PageLoadTimeout = timeOutms
+        If savTimeOutms <> timeoutMs Then PageLoadTimeout = timeoutMs
     End If
     
     Set resp = execute(tCMD.CMD_GET, data, raiseError)
 
-    If timeOutms <> -1 And timeOutms <> savTimeOutms Then PageLoadTimeout = savTimeOutms
+    If timeoutMs <> -1 And timeoutMs <> savTimeOutms Then PageLoadTimeout = savTimeOutms
     
     If isResponseError(resp) Then
         NavigateTo = False
@@ -530,12 +559,12 @@ Attribute NavigateTo.VB_Description = "Navigates browser to a specified webpage 
 End Function
 
 '@Description("Navigates browser to an html file of the specified file path")
-Public Function NavigateToFile(ByVal htmlFilePath As String, Optional ByVal timeOutms As Long = -1, Optional ByVal raiseError As Boolean = True) As Boolean
+Public Function NavigateToFile(ByVal htmlFilePath As String, Optional ByVal timeoutMs As Long = -1, Optional ByVal raiseError As Boolean = True) As Boolean
 Attribute NavigateToFile.VB_Description = "Navigates browser to an html file of the specified file path"
     'input file must have html extension to be interpreted as a webpage
     'NavigateTo (tCMD.CMD_GET) will automatically discern whether the input is a file or url, even without the 'file:///'
     'So the only functional value of this method is to handle relative paths!
-    Dim fso As New FileSystemObject
+    Dim fso As FileSystemObject: Set fso = New FileSystemObject
     
     htmlFilePath = ResolvePath(htmlFilePath, True)
     
@@ -545,15 +574,15 @@ Attribute NavigateToFile.VB_Description = "Navigates browser to an html file of 
         Exit Function
     End If
     
-    NavigateToFile = NavigateTo("file:///" & htmlFilePath, timeOutms, raiseError)
+    NavigateToFile = NavigateTo("file:///" & htmlFilePath, timeoutMs, raiseError)
 End Function
 
 '@Description("Navigates browser to page represented by the html document string provided")
-Public Function NavigateToString(ByVal html As String, Optional ByVal timeOutms As Long = -1, Optional ByVal raiseError As Boolean = True) As Boolean
+Public Function NavigateToString(ByVal html As String, Optional ByVal timeoutMs As Long = -1, Optional ByVal raiseError As Boolean = True) As Boolean
 Attribute NavigateToString.VB_Description = "Navigates browser to page represented by the html document string provided"
     Dim dataUrl As String
     dataUrl = ExecuteScript(getScript("HTMLToData.js"), html)
-    NavigateToString = NavigateTo(dataUrl, timeOutms, raiseError)
+    NavigateToString = NavigateTo(dataUrl, timeoutMs, raiseError)
 End Function
 
 ' Runs one of the idle-waiter scripts with consistent timeout and error handling.
@@ -685,7 +714,7 @@ Public Function FindElement(by_ As By, ByVal val As String, Optional parentEleme
 Attribute FindElement.VB_Description = "Finds the first element for a given selector and value"
     Dim data As Dictionary
     Dim vCMD As Variant
-    Dim elem As New WebElement
+    Dim elem As WebElement: Set elem = New WebElement
     Set data = toSelector(by_, val)
     If Not parentElement Is Nothing Then
         data.Add "id", parentElement.elementId
@@ -708,7 +737,7 @@ Attribute FindElements.VB_Description = "Finds all elements that satisfy the spe
     Dim i As Long
     Dim vCMD As Variant
     Dim elements As Collection
-    Dim elems As New WebElements
+    Dim elems As WebElements: Set elems = New WebElements
     
     Set data = toSelector(by_, val)
     
@@ -742,7 +771,7 @@ Private Sub setHightlightFoundElems_exec(elementOrElements As Object)
 End Sub
 
 Private Function toSelector(by_ As By, ByVal val As String) As Dictionary
-    Dim data As New Dictionary
+    Dim data As Dictionary: Set data = New Dictionary
     
     Select Case by_
     Case By.ID
@@ -888,7 +917,7 @@ End Function
 '@Description("Sends a key sequence to the specified element - see WebKeyboard class for how to send special keys and chords")
 Public Sub SendKeys(element As WebElement, ByVal keys As String, Optional ByVal clearBeforeTyping As Boolean = False)
 Attribute SendKeys.VB_Description = "Sends a key sequence to the specified element - see WebKeyboard class for how to send special keys and chords"
-    Dim data As New Dictionary
+    Dim data As Dictionary: Set data = New Dictionary
     
     data.Add "id", element.elementId
     If clearBeforeTyping Then execute tCMD.CMD_CLEAR_ELEMENT, data
@@ -911,7 +940,7 @@ End Sub
 '@Description("Clicks the element. If element not specified, then clicks on the active element")
 Public Sub Click(Optional element As WebElement, Optional modifierKeys As String)
 Attribute Click.VB_Description = "Clicks the element. If element not specified, then clicks on the active element"
-    Dim data As New Dictionary
+    Dim data As Dictionary: Set data = New Dictionary
     
     'first check to make sure there are no modifiers already keyed-down - if so release
     If modifierKeyStateDown Then
@@ -958,7 +987,7 @@ End Sub
 Public Function GetText(element As WebElement, Optional ByVal visibleOnly As Boolean = True) As String
 Attribute GetText.VB_Description = "Gets the text of the element - set optional visibleOnly to False to return text whether hidden or not"
     If visibleOnly Then 'default behavior of W3C GetText
-        Dim data As New Dictionary
+        Dim data As Dictionary: Set data = New Dictionary
         data.Add "id", element.elementId
         GetText = execute(tCMD.CMD_GET_ELEMENT_TEXT, data)("value")
     Else 'get the underlying text whether visible or not
@@ -1013,7 +1042,8 @@ Public Function GetProperty(ByVal propName As String, element As WebElement) As 
 Attribute GetProperty.VB_Description = "Gets the property state of the element, such as the value of an input box - if the property does not exist, then it returns vbNullString"
     'This returns the current state of a DOM node object, such as the value of an input box.
     'If the property does not exist, then this returns vbNullString
-    Dim data As New Dictionary, resp As Dictionary
+    Dim data As Dictionary: Set data = New Dictionary
+    Dim resp As Dictionary
     data.Add "name", propName
     data.Add "id", element.elementId
     
@@ -1147,7 +1177,7 @@ Attribute GetAttribute.VB_Description = "Gets the specified attribute of the ele
     'then a DOM node object with properties is created.
     'To access the state of a DOM node property - such as an input box value, use GetProperty.
     'If the attribute does not exist, then this returns vbNullString
-    Dim data As New Dictionary
+    Dim data As Dictionary: Set data = New Dictionary
     Dim resp As Dictionary
     
     data.Add "id", element.elementId
@@ -1172,7 +1202,7 @@ End Sub
 '@Description("Gets the Arial role of the element")
 Public Function GetAriaRole(element As WebElement) As String
 Attribute GetAriaRole.VB_Description = "Gets the Arial role of the element"
-    Dim data As New Dictionary
+    Dim data As Dictionary: Set data = New Dictionary
     Dim resp As Dictionary
     
     data.Add "id", element.elementId
@@ -1183,7 +1213,7 @@ End Function
 '@Description("Gets the Arial label of the element")
 Public Function GetAriaLabel(element As WebElement) As String
 Attribute GetAriaLabel.VB_Description = "Gets the Arial label of the element"
-    Dim data As New Dictionary
+    Dim data As Dictionary: Set data = New Dictionary
     Dim resp As Dictionary
     
     data.Add "id", element.elementId
@@ -1194,7 +1224,7 @@ End Function
 '@Description("Gets the tag name of the element")
 Public Function GetTagName(element As WebElement) As String
 Attribute GetTagName.VB_Description = "Gets the tag name of the element"
-    Dim data As New Dictionary
+    Dim data As Dictionary: Set data = New Dictionary
     data.Add "id", element.elementId
     GetTagName = execute(tCMD.CMD_GET_ELEMENT_TAG_NAME, data)("value")
 End Function
@@ -1203,7 +1233,7 @@ End Function
 Public Function GetAllSelectedOptions(element As WebElement) As WebElements
 Attribute GetAllSelectedOptions.VB_Description = "Returns all selected option elements for the specified dropdown element"
     Dim elems As WebElements
-    Dim selectedElems As New WebElements
+    Dim selectedElems As WebElements: Set selectedElems = New WebElements
     Dim i As Long
 
     Set elems = FindElements(By.CssSelector, "option", element)
@@ -1322,7 +1352,7 @@ End Sub
 '@Description("Executes a java script synchronously")
 Public Function ExecuteScript(ByVal script As String, ParamArray argumentList() As Variant) As Variant
 Attribute ExecuteScript.VB_Description = "Executes a java script synchronously"
-    Dim data As New Dictionary
+    Dim data As Dictionary: Set data = New Dictionary
     Dim resp As Dictionary
     Dim args() As Variant
 
@@ -1350,7 +1380,7 @@ End Function
 '@Description("Executes a java script asynchronously")
 Public Function ExecuteScriptAsync(ByVal script As String, ParamArray argumentList() As Variant) As Variant
 Attribute ExecuteScriptAsync.VB_Description = "Executes a java script asynchronously"
-    Dim data As New Dictionary
+    Dim data As Dictionary: Set data = New Dictionary
     Dim resp As Dictionary
     Dim args() As Variant
 
@@ -1378,7 +1408,7 @@ End Function
 '@Description("Executes a CDP command and returns a dictionary response. Pass command parameters with either a JSON string or a Dictionary object.")
 Public Function ExecuteCDP(ByVal command As String, Optional paramsJsonStringOrDictionary As Variant = "{}", Optional ByVal raiseError As Boolean = True, Optional ByVal receiveTimeout As Long = -1) As Dictionary
 Attribute ExecuteCDP.VB_Description = "Executes a CDP command and returns a dictionary response. Pass command parameters with either a JSON string or a Dictionary object."
-    Dim package As New Dictionary
+    Dim package As Dictionary: Set package = New Dictionary
     Dim params As Dictionary
     
     Select Case TypeName(paramsJsonStringOrDictionary)
@@ -1460,7 +1490,7 @@ Attribute SaveScreenshot.VB_Description = "Saves a screenshot of the active brow
         If element Is Nothing Then
             pngstr = execute(tCMD.CMD_SCREENSHOT)("value")
         Else
-            Dim data As New Dictionary
+            Dim data As Dictionary: Set data = New Dictionary
             data.Add "id", element.elementId
             pngstr = execute(tCMD.CMD_ELEMENT_SCREENSHOT, data)("value")
         End If
@@ -1472,7 +1502,7 @@ End Sub
 '@Description("Prints the current webpage window to a specified pdf file path")
 Public Sub PrintToPDF(Optional ByVal filePath As String = ".\printpage.pdf", Optional settings As WebPrintSettings)
 Attribute PrintToPDF.VB_Description = "Prints the current webpage window to a specified pdf file path"
-    Dim data As New Dictionary
+    Dim data As Dictionary: Set data = New Dictionary
     Dim pdfstr As String
     
     filePath = ResolvePath(filePath, False)
@@ -1492,7 +1522,7 @@ End Sub
 '@Description("Returns a dictionary containing x, y, width, height, left, top, right, and bottom of the element's rectangle")
 Public Function GetRect(element As WebElement) As Dictionary
 Attribute GetRect.VB_Description = "Returns a dictionary containing x, y, width, height, left, top, right, and bottom of the element's rectangle"
-    Dim data As New Dictionary
+    Dim data As Dictionary: Set data = New Dictionary
     data.Add "id", element.elementId
     Set GetRect = execute(tCMD.CMD_GET_ELEMENT_RECT, data)("value")
     GetRect.Add "top", GetRect.Item("y")
@@ -1510,8 +1540,8 @@ End Function
 '@Description("Switches focus to the frame element")
 Public Sub SwitchToFrame(frameElement As WebElement)
 Attribute SwitchToFrame.VB_Description = "Switches focus to the frame element"
-    Dim data As New Dictionary
-    Dim elem As New Dictionary
+    Dim data As Dictionary: Set data = New Dictionary
+    Dim elem As Dictionary: Set elem = New Dictionary
     elem.Add ELEMENT_KEY, frameElement.elementId
     data.Add "id", elem
     execute tCMD.CMD_SWITCH_TO_FRAME, data
@@ -1520,7 +1550,7 @@ End Sub
 '@Description("Switches focus to the frame indicated by the specified index")
 Public Sub SwitchToFrameByIndex(ByVal index As Long)
 Attribute SwitchToFrameByIndex.VB_Description = "Switches focus to the frame indicated by the specified index"
-    Dim data As New Dictionary
+    Dim data As Dictionary: Set data = New Dictionary
     data.Add "id", index - baseDomIdx
     execute tCMD.CMD_SWITCH_TO_FRAME, data
 End Sub
@@ -1528,7 +1558,7 @@ End Sub
 '@Description("Switches focus to the frame of the main document")
 Public Sub SwitchToDefaultContent()
 Attribute SwitchToDefaultContent.VB_Description = "Switches focus to the frame of the main document"
-    Dim data As New Dictionary
+    Dim data As Dictionary: Set data = New Dictionary
     data.Add "id", Null
     execute tCMD.CMD_SWITCH_TO_FRAME, data
 End Sub
@@ -1549,7 +1579,7 @@ End Function
 '@Description("Sets/Gets how long to wait for the element location strategy to complete when locating an element(s)")
 Public Property Let ImplicitMaxWait(ByVal milliseconds As Long)
 Attribute ImplicitMaxWait.VB_Description = "Sets/Gets how long to wait for the element location strategy to complete when locating an element(s)"
-    Dim data As New Dictionary
+    Dim data As Dictionary: Set data = New Dictionary
     data.Add "implicit", milliseconds
     execute tCMD.CMD_SET_TIMEOUTS, data
     curImplicitWait = milliseconds
@@ -1561,7 +1591,7 @@ End Property
 '@Description("Sets/Gets the timeout limit used to interrupt a navigation attempt")
 Public Property Let PageLoadTimeout(ByVal milliseconds As Long)
 Attribute PageLoadTimeout.VB_Description = "Sets/Gets the timeout limit used to interrupt a navigation attempt"
-    Dim data As New Dictionary
+    Dim data As Dictionary: Set data = New Dictionary
     data.Add "pageLoad", milliseconds
     execute tCMD.CMD_SET_TIMEOUTS, data
     curPageLoadTimeout = milliseconds
@@ -1574,7 +1604,7 @@ End Property
 '@Description("Sets/Gets how long to wait to interrupt a script that is being evaluated")
 Public Property Let ScriptTimeout(ByVal milliseconds As Long)
 Attribute ScriptTimeout.VB_Description = "Sets/Gets how long to wait to interrupt a script that is being evaluated"
-    Dim data As New Dictionary
+    Dim data As Dictionary: Set data = New Dictionary
     data.Add "script", milliseconds
     execute tCMD.CMD_SET_TIMEOUTS, data
     curScriptTimeout = milliseconds
@@ -1687,7 +1717,7 @@ End Function
 '@Description("Clears the text field of the element")
 Public Function Clear(element As WebElement) As WebElement
 Attribute Clear.VB_Description = "Clears the text field of the element"
-    Dim data As New Dictionary
+    Dim data As Dictionary: Set data = New Dictionary
     data.Add "id", element.elementId
     execute tCMD.CMD_CLEAR_ELEMENT, data
     Set Clear = element
@@ -1696,7 +1726,7 @@ End Function
 '@Description("Gets the shadow root hosted by the element")
 Public Function GetShadowRoot(element As WebElement) As WebShadowRoot
 Attribute GetShadowRoot.VB_Description = "Gets the shadow root hosted by the element"
-    Dim data As New Dictionary
+    Dim data As Dictionary: Set data = New Dictionary
     Dim resp As Dictionary
     data.Add "id", element.elementId
     Set resp = execute(tCMD.CMD_GET_ELEMENT_SHADOW_ROOT, data)
@@ -1706,7 +1736,7 @@ End Function
 '@Description("Gets the specified CSS property of the element")
 Public Function GetCSSProperty(ByVal attrName As String, element As WebElement) As String
 Attribute GetCSSProperty.VB_Description = "Gets the specified CSS property of the element"
-    Dim data As New Dictionary
+    Dim data As Dictionary: Set data = New Dictionary
     data.Add "id", element.elementId
     data.Add "name", attrName
     GetCSSProperty = execute(tCMD.CMD_GET_ELEMENT_VALUE_OF_CSS_PROPERTY, data)("value")
@@ -1735,7 +1765,7 @@ End Function
 '@Description("Creates a capabilities object - must be performed after initializing the driver using one of the Start* methods")
 Public Function CreateCapabilities(Optional ByVal initializeFromSettingsFile As Boolean = True) As WebCapabilities
 Attribute CreateCapabilities.VB_Description = "Creates a capabilities object - must be performed after initializing the driver using one of the Start* methods"
-    Dim caps As New WebCapabilities
+    Dim caps As WebCapabilities: Set caps = New WebCapabilities
     
     'insure that this function is being called in the correct order
     If browser_ = 0 Or sessionId_ <> vbNullString Then
@@ -1771,7 +1801,7 @@ End Function
 '@Description("Creates a cookies object - must be performed after initializing the driver using one of the Start* methods")
 Public Function CreateCookies() As WebCookies
 Attribute CreateCookies.VB_Description = "Creates a cookies object - must be performed after initializing the driver using one of the Start* methods"
-    Dim cookies As New WebCookies
+    Dim cookies As WebCookies: Set cookies = New WebCookies
     Set cookies.WebDriver = Me
     Set CreateCookies = cookies
 End Function
@@ -1952,8 +1982,8 @@ End Function
 Public Function GetCookie(ByVal cookieName As String) As WebCookie
 Attribute GetCookie.VB_Description = "Returns a cookie having the specified name"
     Dim resp As Dictionary
-    Dim data As New Dictionary
-    Dim cookie As New WebCookie
+    Dim data As Dictionary: Set data = New Dictionary
+    Dim cookie As WebCookie: Set cookie = New WebCookie
     data.Add "name", cookieName
     Set resp = execute(tCMD.CMD_GET_COOKIE, data)("value")
     If resp.Exists("name") Then cookie.Name = resp("name")
@@ -1970,7 +2000,7 @@ End Function
 '@Description("Deletes a cookie having the specified name")
 Public Sub DeleteCookie(ByVal cookieName As String)
 Attribute DeleteCookie.VB_Description = "Deletes a cookie having the specified name"
-    Dim data As New Dictionary
+    Dim data As Dictionary: Set data = New Dictionary
     data.Add "name", cookieName
     execute tCMD.CMD_DELETE_COOKIE, data
 End Sub
@@ -1978,7 +2008,7 @@ End Sub
 '@Description("Sets a cookie object")
 Public Sub SetCookie(cookie As WebCookie)
 Attribute SetCookie.VB_Description = "Sets a cookie object"
-    Dim data As New Dictionary
+    Dim data As Dictionary: Set data = New Dictionary
     Dim saveSetting As Boolean
     If cookie.Name <> vbNullString And cookie.Value <> vbNullString Then
         'The work-around below is not needed if using KeepStringifiedNumbersAsStrings in WebJsonConverter
@@ -2093,7 +2123,7 @@ Public Function FindElementsFromShadowRoot(by_ As By, ByVal val As String, shado
 Attribute FindElementsFromShadowRoot.VB_Description = "Finds all elements in the shadow root for a given selector and value"
     Dim data As Dictionary
     Dim elements As Collection
-    Dim elems As New WebElements
+    Dim elems As WebElements: Set elems = New WebElements
     Dim i As Long
     
     Set data = toSelector(by_, val)
@@ -2186,7 +2216,7 @@ Attribute WaitForDownload.VB_Description = "Waits until a file exists and is fin
     Dim timeStart As Currency
     Dim timeEnd As Currency
     Dim timeNow As Currency
-    Dim fso As New FileSystemObject
+    Dim fso As FileSystemObject: Set fso = New FileSystemObject
 
     filePath = ResolvePath(filePath, False)      ' absolute from here on
 
@@ -2290,7 +2320,7 @@ End Property
 '@Description("Deletes a list of files")
 Public Sub DeleteFiles(ParamArray fileList() As Variant)
 Attribute DeleteFiles.VB_Description = "Deletes a list of files"
-    Dim fso As New FileSystemObject
+    Dim fso As FileSystemObject: Set fso = New FileSystemObject
     Dim i As Long
     Dim k As Long
     Dim j As Long
@@ -2320,7 +2350,7 @@ End Sub
 Public Sub SaveStringToFile(ByVal val As String, Optional ByVal filePath As String = ".\snippet.html", Optional ByVal formatUnicode16 As Boolean = True)
 Attribute SaveStringToFile.VB_Description = "Saves a specified string to a file"
     'this is used to save test html snippets to file for subsequent browser navigation
-    Dim fso As New FileSystemObject
+    Dim fso As FileSystemObject: Set fso = New FileSystemObject
     Dim ts As TextStream
     filePath = ResolvePath(filePath, False)
     On Error GoTo errHnd
@@ -2377,7 +2407,7 @@ End Function
 Public Function PageToHTMLDoc(Optional ByVal sanitize As Boolean = False) As MSHTML.HTMLDocument
 Attribute PageToHTMLDoc.VB_Description = "Converts webpage to an html document object - use sanitize to remove online dynamic content while leaving the dom tree intact"
     'sanitize option attempts to remove all "online" dynamic content while leaving the dom tree intact
-    Dim htmlDoc As New MSHTML.HTMLDocument
+    Dim htmlDoc As MSHTML.HTMLDocument: Set htmlDoc = New MSHTML.HTMLDocument
     Dim pageSource As String
     
     pageSource = Me.GetPageSource
@@ -2402,7 +2432,7 @@ End Function
 '@Description("Converts webpage to an xml document object")
 Public Function PageToXMLDoc() As MSXML2.DOMDocument60
 Attribute PageToXMLDoc.VB_Description = "Converts webpage to an xml document object"
-    Dim xmlDoc As New MSXML2.DOMDocument60
+    Dim xmlDoc As MSXML2.DOMDocument60: Set xmlDoc = New MSXML2.DOMDocument60
     xmlDoc.LoadXML getXMLStringFromPage()
     Set PageToXMLDoc = xmlDoc
 End Function
@@ -2445,8 +2475,8 @@ End Function
 '@Description("Sets geolocation parameter values. See AllowGeolocation for granting geolocation permission to websites.")
 Public Sub SetGeolocation(ByVal latitude As Double, ByVal longitude As Double, Optional ByVal altitude As Double = 0#, Optional ByVal accuracy As Double = 100#)
 Attribute SetGeolocation.VB_Description = "Sets geolocation parameter values. See AllowGeolocation for granting geolocation permission to websites."
-    Dim data As New Dictionary
-    Dim location As New Dictionary
+    Dim data As Dictionary: Set data = New Dictionary
+    Dim location As Dictionary: Set location = New Dictionary
     location.Add "latitude", latitude
     location.Add "longitude", longitude
     location.Add "altitude", altitude
@@ -2459,8 +2489,8 @@ End Sub
 Public Sub AllowGeolocation(Optional ByVal originUrl As String)
 Attribute AllowGeolocation.VB_Description = "Grants permission to navigated websites to know the caller's location. If originUrl is omitted, then all navigated websites are included."
     'allow websites to know the emulated location
-    Dim params As New Dictionary
-    Dim perm As New Dictionary
+    Dim params As Dictionary: Set params = New Dictionary
+    Dim perm As Dictionary: Set perm = New Dictionary
     perm.Add "name", "geolocation"
     params.Add "permission", perm
     params.Add "setting", "granted"
@@ -2478,12 +2508,12 @@ End Function
 Public Sub CreateSettingsFile(Optional ByVal keepExistingValues As Boolean = True)
 Attribute CreateSettingsFile.VB_Description = "Creates/updates the optional INI settings file - set keepExistingValues to False to reset existing settings to system defaults"
     Dim iniFilePath As String
-    Dim fso As New FileSystemObject
+    Dim fso As FileSystemObject: Set fso = New FileSystemObject
     Dim ts As TextStream
     Dim overWriteFile As Long
     Dim i As Long
     Dim useDefaultValue As Boolean
-    Dim entryCol As New Collection
+    Dim entryCol As Collection: Set entryCol = New Collection
     
     useDefaultValue = Not keepExistingValues
     
@@ -2626,7 +2656,7 @@ End Sub
 Public Sub DownloadResource(element As WebElement, Optional ByVal srcAttribute As String = "src", Optional ByVal fileOrFolderPath As String = ".\")
 Attribute DownloadResource.VB_Description = "Downloads a resource (such as an image) contained in an element attribute to a file or folder path - if a folder is specified, then the file will inherit the name of the source"
     Dim Url As String
-    Dim fso As New FileSystemObject
+    Dim fso As FileSystemObject: Set fso = New FileSystemObject
     Dim filePath As String
     Dim fileName As String
     
@@ -2711,7 +2741,7 @@ End Function
 Public Sub SetDownloadFolder(Optional ByVal folderPath As String = ".\")
 Attribute SetDownloadFolder.VB_Description = "Sets the default download folder path - for Edge and Chrome browsers only. It must be invoked AFTER OpenBrowser command."
     'redirect the download location AFTER capabilities have been set - can be called multiple times in same session!!
-    Dim params As New Dictionary
+    Dim params As Dictionary: Set params = New Dictionary
     If browser_ = svbaBrowser.Firefox Then
         'GeckoDriver lack of support for cdp endpoint - https://groups.google.com/a/mozilla.org/g/dev-webdriver/c/DcYrCVCWMLU
         Err.Raise 1, , "Error in SetDownloadFolder - this method can only be used with Edge and Chrome. Use WebCapabilities SetDownloadPrefs instead."
@@ -2728,8 +2758,8 @@ End Sub
 '@Description("Installs a browser addon (extension) such as an an .xpi file - Firefox only")
 Public Sub InstallAddon(ByVal filePath As String)
 Attribute InstallAddon.VB_Description = "Installs a browser addon (extension) such as an an .xpi file - Firefox only"
-    Dim data As New Dictionary
-    Dim fso As New FileSystemObject
+    Dim data As Dictionary: Set data = New Dictionary
+    Dim fso As FileSystemObject: Set fso = New FileSystemObject
     Dim b64 As String
     
     If browser_ <> svbaBrowser.Firefox Then Err.Raise 1, , "Error in InstallAddon - this method can only be used with Firefox. For Chrome/Edge use AddExtensions method of WebCapabilities instead."
@@ -2755,10 +2785,10 @@ End Property
 Friend Function execute(driverCommand As Variant, Optional parameters As Dictionary = Nothing, Optional ByVal raiseError As Boolean = True, Optional ByVal receiveTimeout As Long = -1) As Dictionary
     Dim cmdMethod As String
     Dim cmdPath As String
-    Dim cmdArgs As New Dictionary
+    Dim cmdArgs As Dictionary: Set cmdArgs = New Dictionary
     Dim parmKey As Variant
     Dim response As Dictionary
-    Dim client As New MSXML2.ServerXMLHTTP60
+    Dim client As MSXML2.ServerXMLHTTP60: Set client = New MSXML2.ServerXMLHTTP60
     Dim clientStatus As Long
     Dim clientResponseText As String
     
@@ -2857,21 +2887,21 @@ processErr:
 End Function
 
 Private Function toWebElement(ByVal elementId As String) As WebElement
-    Dim element As New WebElement
+    Dim element As WebElement: Set element = New WebElement
     Set element.driver = Me
     element.elementId = elementId
     Set toWebElement = element
 End Function
 
 Private Function toShadowRoot(ByVal shadowRootId As String) As WebShadowRoot
-    Dim sr As New WebShadowRoot
+    Dim sr As WebShadowRoot: Set sr = New WebShadowRoot
     Set sr.driver = Me
     sr.shadowRootId = shadowRootId
     Set toShadowRoot = sr
 End Function
 
 Private Function params(ParamArray keysAndValues() As Variant) As Dictionary
-    Dim dict As New Dictionary
+    Dim dict As Dictionary: Set dict = New Dictionary
     Dim i As Long
     For i = 0 To UBound(keysAndValues) - 1 Step 2
         dict.Add keysAndValues(i), keysAndValues(i + 1)
@@ -2981,9 +3011,9 @@ Private Function getJSONStringFromPage(Optional ByVal prettyPrint As Boolean = F
 End Function
 
 Private Function formatXML(ByVal val As String) As String
-    Dim xslDoc As New MSXML2.DOMDocument60
-    Dim xmlDocFormatted As New MSXML2.DOMDocument60
-    Dim xmlDoc As New MSXML2.DOMDocument60
+    Dim xslDoc As MSXML2.DOMDocument60: Set xslDoc = New MSXML2.DOMDocument60
+    Dim xmlDocFormatted As MSXML2.DOMDocument60: Set xmlDocFormatted = New MSXML2.DOMDocument60
+    Dim xmlDoc As MSXML2.DOMDocument60: Set xmlDoc = New MSXML2.DOMDocument60
     
     xmlDoc.LoadXML val
     xslDoc.LoadXML getScript("PrettyPrint.xml")
@@ -3127,7 +3157,7 @@ End Function
 
 Private Function IsFileLocked(ByVal filePath As String) As Boolean
     'A hack using unicode capable FSO rather than a native Open trick which doesn't support unicode
-    Dim fso As New FileSystemObject
+    Dim fso As FileSystemObject: Set fso = New FileSystemObject
     On Error Resume Next
     fso.MoveFile filePath, filePath
     IsFileLocked = (Err.Number <> 0)
@@ -3144,7 +3174,7 @@ Private Function waitForIsCommand(cmd As Variant, element As WebElement, ByVal m
     Dim timeStart As Currency
     Dim timeEnd As Currency
     Dim timeNow As Currency
-    Dim data As New Dictionary
+    Dim data As Dictionary: Set data = New Dictionary
 
     GetTime timeStart 'in currency
     'calculate time to quit in currency based on max time to wait in MS

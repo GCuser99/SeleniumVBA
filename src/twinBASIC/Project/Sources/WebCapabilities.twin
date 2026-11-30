@@ -7,7 +7,7 @@
 Public Class WebCapabilities
 
     ' ==========================================================================
-    ' SeleniumVBA v7.4
+    ' SeleniumVBA v7.5
     '
     ' A Selenium wrapper for browser automation developed for MS Office VBA
     '
@@ -174,7 +174,7 @@ Public Class WebCapabilities
         addToOptionList "windowTypes", paramListToStringArray(varry)
     End Sub
 
-    [Description("Sets the path to the browser executable in a non-standard location")]
+    [Description("DEPRECATED - Sets the browser executable to launch. Prefer passing it as browserPath to WebDriver.Start* instead, so the driver version check uses the same browser. If both are set, Start* wins.")]
     Public Sub SetBrowserBinary(ByVal browserPath As String)
         'set the path to the browser executable to use
         Me.SetOption "binary", driver_.ResolvePath(browserPath, True)
@@ -596,39 +596,4 @@ Public Class WebCapabilities
         paramListToStringArray = strlist
     End Function
     
-
-    /*
-    'https://stackoverflow.com/questions/31033820/filesystemobject-createfolder-to-create-directory-and-subdirectories
-    Private Function createFolderPath(ByVal folderPath As String) As Boolean
-        Static fso As FileSystemObject
- 
-        'Initialize fso variable if not already setup
-        If fso Is Nothing Then Set fso = New FileSystemObject
-
-        'Is the folderPath parameter populated
-        If Len(folderPath) = 0 Then
-            createFolderPath = False
-            Exit Function
-        End If
-
-        'If the folderPath exists as a file, the function fails.
-        If fso.FileExists(folderPath) Then
-            createFolderPath = False
-            Exit Function
-        End If
- 
-        'If the folderPath already exists as a folder, don't do anything and return success.
-        If fso.FolderExists(folderPath) Then
-            createFolderPath = True
-            Exit Function
-        End If
- 
-        'recursively create the parent folder, then if successful create the top folder.
-        If createFolderPath(fso.GetParentFolderName(folderPath)) Then
-            createFolderPath = (fso.CreateFolder(folderPath) IsNot Nothing)
-        Else
-            createFolderPath = False
-        End If
-    End Function
-    */
 End Class

@@ -151,8 +151,8 @@ Uninstallable=yes
 ; is registered via the "32bit" file flag, which directs Inno to use the 32-bit
 ; registration server (writing into the WOW6432Node view) even though the overall
 ; install runs in 64-bit mode.
-ArchitecturesAllowed=x64os
-ArchitecturesInstallIn64BitMode=x64os
+ArchitecturesAllowed=x64
+ArchitecturesInstallIn64BitMode=x64
 WizardImageFile={#LogoFilePath}
 DisableWelcomePage=no
 DisableProgramGroupPage=yes

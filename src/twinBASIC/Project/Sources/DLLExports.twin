@@ -1,6 +1,6 @@
 Public Module DLLExports
 ' ==========================================================================
-' SeleniumVBA v7.4
+' SeleniumVBA v7.5
 '
 ' A Selenium wrapper for browser automation developed for MS Office VBA
 '

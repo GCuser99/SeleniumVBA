@@ -12,7 +12,7 @@ Attribute VB_Description = "This class is used to emulate a human interaction se
 '@Exposed
 '@folder("SeleniumVBA.Source")
 ' ==========================================================================
-' SeleniumVBA v7.4
+' SeleniumVBA v7.5
 '
 ' A Selenium wrapper for browser automation developed for MS Office VBA
 '
@@ -505,7 +505,7 @@ Attribute KeyUp.VB_Description = "Releases a modifier key"
 End Function
 
 '@Description("Pauses execution for time in milliseconds")
-Public Function Wait(Optional ByVal durationMS As Long = DEFAULT_PAUSE_DURATION) As WebActionChain
+Public Function Wait(Optional ByVal durationMs As Long = DEFAULT_PAUSE_DURATION) As WebActionChain
 Attribute Wait.VB_Description = "Pauses execution for time in milliseconds"
     Dim inputChan As New Dictionary
     Dim inputChans() As Variant
@@ -514,7 +514,7 @@ Attribute Wait.VB_Description = "Pauses execution for time in milliseconds"
     
     parameters.Add "pointerType", "mouse" 'required for 'pointer' inputs
     
-    actions.Add actionPause(durationMS)
+    actions.Add actionPause(durationMs)
     
     inputChan.Add "id", "pointerDevice" 'for a given device, this needs to be same for entire chain
     inputChan.Add "type", "pointer"

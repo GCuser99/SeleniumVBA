@@ -7,7 +7,7 @@
 Public Class WebDriver
 
     ' ==========================================================================
-    ' SeleniumVBA v7.4
+    ' SeleniumVBA v7.5
     '
     ' A Selenium wrapper for browser automation developed for MS Office VBA
     '
@@ -100,6 +100,9 @@ Public Class WebDriver
 
     'store original style of Highlighted elements to be able to UnHighlight them at a future time
     Private SetHighlight_ElemsOrigStyle As Dictionary
+    
+    'supports user-supplied browser such as in portable or dev version
+    Private browserExePath As String
 
     'see HighLight method
     Public Enum VBAcolors
@@ -344,41 +347,50 @@ Public Class WebDriver
     End Property
 
     [Description("Start an Edge driver")]
-    Public Sub StartEdge(Optional ByVal driverPath As String = "msedgedriver.exe", Optional ByVal localHostPort As Long, Optional ByVal enableLogging As Boolean = False, Optional ByVal logFilePath As String = ".\edge.log")
+    Public Sub StartEdge(Optional ByVal driverPath As String = "msedgedriver.exe", Optional ByVal localHostPort As Long, Optional ByVal enableLogging As Boolean = False, Optional ByVal logFilePath As String = ".\edge.log", Optional ByVal browserPath As String)
         If localHostPort = 0 Then localHostPort = driverDefaultPortEdge
-        start svbaBrowser.Edge, driverPath, localHostPort, enableLogging, logFilePath
+        start svbaBrowser.Edge, driverPath, localHostPort, enableLogging, logFilePath, browserPath
     End Sub
 
     [Description("Start a Chrome driver")]
-    Public Sub StartChrome(Optional ByVal driverPath As String = "chromedriver.exe", Optional ByVal localHostPort As Long, Optional ByVal enableLogging As Boolean = False, Optional ByVal logFilePath As String = ".\chrome.log")
+    Public Sub StartChrome(Optional ByVal driverPath As String = "chromedriver.exe", Optional ByVal localHostPort As Long, Optional ByVal enableLogging As Boolean = False, Optional ByVal logFilePath As String = ".\chrome.log", Optional ByVal browserPath As String)
         If localHostPort = 0 Then localHostPort = driverDefaultPortChrome
-        start svbaBrowser.Chrome, driverPath, localHostPort, enableLogging, logFilePath
+        start svbaBrowser.Chrome, driverPath, localHostPort, enableLogging, logFilePath, browserPath
     End Sub
 
     [Description("Start a Firefox driver")]
-    Public Sub StartFirefox(Optional ByVal driverPath As String = "geckodriver.exe", Optional ByVal localHostPort As Long, Optional ByVal enableLogging As Boolean = False, Optional ByVal logFilePath As String = ".\firefox.log")
+    Public Sub StartFirefox(Optional ByVal driverPath As String = "geckodriver.exe", Optional ByVal localHostPort As Long, Optional ByVal enableLogging As Boolean = False, Optional ByVal logFilePath As String = ".\firefox.log", Optional ByVal browserPath As String)
         If localHostPort = 0 Then localHostPort = driverDefaultPortFirefox
-        start svbaBrowser.Firefox, driverPath, localHostPort, enableLogging, logFilePath
+        start svbaBrowser.Firefox, driverPath, localHostPort, enableLogging, logFilePath, browserPath
     End Sub
 
-    Private Sub start(ByVal browser As svbaBrowser, ByVal driverPath As String, ByVal localHostPort As Long, ByVal enableLogging As Boolean, ByVal logFilePath As String)
+    Private Sub start(ByVal browser As svbaBrowser, ByVal driverPath As String, ByVal localHostPort As Long, ByVal enableLogging As Boolean, ByVal logFilePath As String, Optional ByVal browserPath As String)
         Dim fso As FileSystemObject: Set fso = New FileSystemObject
         Dim serviceArgs As String, commandStr As String
     
         browser_ = browser
-    
+
         If browser_ = svbaBrowser.Firefox Then
             'for firefox, if previous session is still open on same port, then will get "Session is already started"
             'on OpenBrowser so kill all driver instances on the assigned port
             shutDownGeckoDriver localHostPort
         End If
-    
+
         driverPath = WebShared.getFullLocalPath(driverPath, defaultDriverFolder_, True)
+        
+        browserExePath = vbNullString               'we don't carry a binary over from a previous Start
+        If browserPath <> "" Then
+            browserPath = ResolvePath(browserPath)
+            If Not fso.FileExists(browserPath) Then
+                Err.Raise 1, "WebDriver", "Could not find the browser at:" & vbNewLine & vbNewLine & browserPath
+            End If
+            browserExePath = browserPath            'cache the path for use in OpenBrowser
+        End If
 
         If checkDriverBrowserVersionAlignment Then
             Dim mngr As WebDriverManager: Set mngr = New WebDriverManager
             'it's important to run these in silent mode so that if there is a problem, we don't get in the way of automation activity
-            mngr.AlignDriverWithBrowser browser_, driverPath, minDriverBrowserCompatibilityLevel, True
+            mngr.AlignDriverWithBrowser browser_, driverPath, minDriverBrowserCompatibilityLevel, True, browserPath:=browserPath
         End If
     
         If Not fso.FileExists(driverPath) Then
@@ -450,21 +462,36 @@ Public Class WebDriver
         
         If invisible Then caps.RunInvisible
         If incognito Then caps.RunIncognito
+        If browserExePath <> "" Then
+            'it is possible that user set binary path in both Start and caps - start wins
+            'in this case because we may have already ran auto-check-and-align on that exe path
+            caps.SetBrowserBinary browserExePath
+        End If
     
         DoEvents 'this is needed to prevent intermittent error if command window is not hidden or minimized
     
         Set resp = execute(tCMD.CMD_NEW_SESSION, params("capabilities", caps.Dictionary), False, 20000)("value")
 
         If resp.Exists("error") Then
+            Dim errNum As Long, errMsg As String
+            errNum = resp("errorNumber")
             Select Case resp("error")
             Case "The operation timed out"
-                Err.Raise resp("errorNumber"), , "Timeout in setting browser capabilities." & vbNewLine & vbNewLine _
+                errMsg = "Timeout in setting browser capabilities." & vbNewLine & vbNewLine _
                     & "If you're trying to attach WebDriver to an existing instance of your Chrome/Edge browser," _
                     & "restart your browser process(es) by adding command line argument " _
-                    & """--remote-debugging-port=9222"" (or different port number)", Err.HelpFile, Err.HelpContext
+                    & """--remote-debugging-port=9222"" (or different port number)"
             Case Else
-                Err.Raise resp("errorNumber"), , resp("message")
+                errMsg = resp("message")
             End Select
+
+            'no session was created, so stop the driver before raising: in VBA, pressing End on the error
+            'dialog resets the project WITHOUT running Class_Terminate, which would leave the driver running
+            On Error Resume Next
+            Shutdown
+            On Error GoTo 0
+
+            Err.Raise errNum, "WebDriver", errMsg
         End If
     
         sessionId_ = resp("sessionId")
@@ -2021,7 +2048,7 @@ Public Class WebDriver
         'see https://www.w3.org/TR/webdriver/#element-displayedness
         Dim timeEnd As LongLong
         Dim timeNow As LongLong
-        Dim data As New Dictionary
+        Dim data As Dictionary:Set data = New Dictionary
         Dim resp As Dictionary
         Dim errCode As String
 
@@ -2309,8 +2336,8 @@ Public Class WebDriver
 
     [Description("Sets geolocation parameter values. See AllowGeolocation for granting geolocation permission to navigated websites.")]
     Public Sub SetGeolocation(ByVal latitude As Double, ByVal longitude As Double, Optional ByVal altitude As Double = 0#, Optional ByVal accuracy As Double = 100#)
-        Dim data As New Dictionary
-        Dim location As New Dictionary
+        Dim data As Dictionary: Set data = New Dictionary
+        Dim location As Dictionary: Set location = New Dictionary
         location.Add "latitude", latitude
         location.Add "longitude", longitude
         location.Add "altitude", altitude
@@ -2322,8 +2349,8 @@ Public Class WebDriver
     [Description("Grants permission to navigated websites to know the caller's location. If originUrl is omitted, then all navigated websites are included.")]
     Public Sub AllowGeolocation(Optional ByVal originUrl As String)
         'allow websites to know the emulated location
-        Dim params As New Dictionary
-        Dim perm As New Dictionary
+        Dim params As Dictionary: Set params = New Dictionary
+        Dim perm As Dictionary: Set perm = New Dictionary
         perm.Add "name", "geolocation"
         params.Add "permission", perm
         params.Add "setting", "granted"
@@ -3031,5 +3058,5 @@ Public Class WebDriver
         Next row
         collectionToArray = a
     End Function
-
+    
 End Class

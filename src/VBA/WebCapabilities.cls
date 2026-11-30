@@ -12,7 +12,7 @@ Attribute VB_Description = "This class is used to manage/set Selenium optional C
 '@Exposed
 '@folder("SeleniumVBA.Source")
 ' ==========================================================================
-' SeleniumVBA v7.4
+' SeleniumVBA v7.5
 '
 ' A Selenium wrapper for browser automation developed for MS Office VBA
 '
@@ -80,7 +80,7 @@ Attribute VB_Description = "This class is used to manage/set Selenium optional C
 
 Option Explicit
 
-Private data_ As New Dictionary
+Private data_ As Dictionary
 Private browserOptionKey As String
 Private browser_ As svbaBrowser
 Private driver_ As WebDriver
@@ -187,9 +187,10 @@ Attribute AddWindowTypes.VB_Description = "Adds a list of option windowTypes"
     addToOptionList "windowTypes", paramListToStringArray(varry)
 End Sub
 
-'@Description("Sets the path to the browser executable in a non-standard location")
+'@Description("DEPRECATED - Sets the browser executable to launch. Prefer passing it as browserPath to WebDriver.Start* instead, so the driver version check uses the same browser. If both are set, Start* wins.")
 Public Sub SetBrowserBinary(ByVal browserPath As String)
-Attribute SetBrowserBinary.VB_Description = "Sets the path to the browser executable in a non-standard location"
+Attribute SetBrowserBinary.VB_Description = "DEPRECATED - Sets the browser executable to launch. Prefer passing it as browserPath to WebDriver.Start* instead, so the driver version check uses the same browser. If both are set, Start* wins."
+    If browserPath = "" Then Exit Sub
     'set the path to the browser executable to use
     Me.SetOption "binary", driver_.ResolvePath(browserPath, True)
 End Sub
@@ -238,8 +239,8 @@ End Sub
 Public Sub AddLocalStateFlags(ParamArray flagsList() As Variant)
 Attribute AddLocalStateFlags.VB_Description = "Adds a list of experimental browser flags (edge://flags, chrome://flags). Flags must end in @0 (default), @1 (enable), or @2 (disable)"
     Dim flags As Collection
-    Dim localState As New Dictionary
-    Dim browser As New Dictionary
+    Dim localState As Dictionary: Set localState = New Dictionary
+    Dim browser As Dictionary: Set browser = New Dictionary
     Dim varry() As Variant
     Dim addList() As String
     Dim flag As String
@@ -344,7 +345,7 @@ Attribute SetProfile.VB_Description = "Sets a user-defined profile path"
     'this sets a user-defined profile - it will create and populate the profile directory even if it does not exist
     'it is recommended not to make profiles for SeleniumVBA in the default C:\Users\[user]\AppData\Local\Google\Chrome\User Data
     'Instead copy profiles needed from the default location into a different location to access with SeleniumVBA
-    Dim fso As New FileSystemObject
+    Dim fso As FileSystemObject: Set fso = New FileSystemObject
     Dim userDir As String
     Dim profileName As String
     
@@ -477,7 +478,7 @@ End Function
 '@Description("Saves the capabilities to file path")
 Public Sub SaveToFile(Optional ByVal filePath As String = ".\capabilities.json")
 Attribute SaveToFile.VB_Description = "Saves the capabilities to file path"
-    Dim fso As New FileSystemObject
+    Dim fso As FileSystemObject: Set fso = New FileSystemObject
     Dim ts As TextStream
     filePath = driver_.ResolvePath(filePath, False)
     Set ts = fso.CreateTextFile(filePath, True, True)
@@ -488,7 +489,7 @@ End Sub
 '@Description("Loads the capabilities from file path")
 Public Sub LoadFromFile(Optional ByVal filePath As String = ".\capabilities.json")
 Attribute LoadFromFile.VB_Description = "Loads the capabilities from file path"
-    Dim fso As New FileSystemObject
+    Dim fso As FileSystemObject: Set fso = New FileSystemObject
     Dim ts As TextStream
         
     filePath = driver_.ResolvePath(filePath, True)
@@ -512,7 +513,7 @@ Friend Sub initializeFor(ByVal browser As svbaBrowser)
     data_.Add "alwaysMatch", New Dictionary
     browser_ = browser
     
-    Dim browserOptions As New Dictionary
+    Dim browserOptions As Dictionary: Set browserOptions = New Dictionary
     
     Select Case browser
         Case svbaBrowser.Chrome
@@ -658,3 +659,4 @@ Private Function createFolderPath(ByVal folderPath As String) As Boolean
         createFolderPath = False
     End If
 End Function
+

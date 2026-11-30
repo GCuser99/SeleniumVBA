@@ -145,7 +145,7 @@
         "project.useProjectIdForTypeLibraryId": true,
         "project.versionBuild": 0,
         "project.versionMajor": 7,
-        "project.versionMinor": 4,
+        "project.versionMinor": 5,
         "project.versionProductName": "SeleniumVBA",
         "project.warnings": {
                 "errors": [],

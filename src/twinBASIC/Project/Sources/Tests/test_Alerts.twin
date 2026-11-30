@@ -1,4 +1,4 @@
-﻿Private Module test_Alerts
+Private Module test_Alerts
 Option Explicit
 
 '@folder("SeleniumVBA.Testing")

@@ -1,5 +1,15 @@
 # Change Log
 
+[v7.5, 30 Nov 2026]
+
+- Added ability to specify browser path in Start* methods of WebDriver class to complete support for portable and Dev browser versions
+- Improvements to GetInstalledBrowserVersion so that it first checks for stable version, then Beta, Dev, and SxS in that order
+- OpenBrowser now shutsdown the driver before raising error in cases where driver/browser versions are misaligned
+- Added GetBrowserPath method to WebDriverManager in support multiple browsers installed on same system
+- Marked SetBrowserBinary method of WebCapabilities as DEPRECATED - use optional browserPath argument of Start* methods instead
+- ActiveX DLL installer reverted back to use 32-bit version of Inno Setup (6.2.2) to avoid AV FP [@pkoka2]
+- Replaced all internal As-New auto-instancing declares with explicit form.
+
 [v7.4, 24 Nov 2026]
 
 - ActiveX DLL (twinBASIC Project)

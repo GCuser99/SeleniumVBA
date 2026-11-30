@@ -7,7 +7,7 @@
 Public Class WebActionChain
 
     ' ==========================================================================
-    ' SeleniumVBA v7.4
+    ' SeleniumVBA v7.5
     '
     ' A Selenium wrapper for browser automation developed for MS Office VBA
     '
@@ -589,7 +589,6 @@ Public Class WebActionChain
         Dim inputChan As Dictionary: Set inputChan = New Dictionary
         Dim inputChans() As Variant
         Dim actions As Collection: Set actions = New Collection
-        'Dim charList As New Collection
         Dim i As Long
         Dim key As String
     
